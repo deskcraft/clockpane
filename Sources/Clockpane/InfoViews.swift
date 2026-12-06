@@ -53,7 +53,7 @@ struct ClockRootView: View {
         VStack(spacing: layout.gap) {
             ZStack {
                 LiveClockView(settings: settings, sizeOverride: base)
-                if settings.style == .analog && timer.isRunning {
+                if settings.style == .analog && timer.hasRunning {
                     TimerRing(timer: timer, size: base)
                 }
                 AlertOverlay(alerts: alerts, style: settings.style, size: layout.clock, base: base)
@@ -145,15 +145,17 @@ struct TimerRing: View {
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
-            let progress = timer.progress(at: context.date)
-            let color = (timer.phase?.color ?? RGBA(0.25, 0.55, 1)).color
+            // タイマーがいくつかあるときは、一番早く終わるものを示す
+            let item = timer.ringItem(at: context.date)
+            let progress = item?.progress ?? 0
             let width = max(3, size * 0.03)
             Circle()
                 .trim(from: 0, to: progress)
-                .stroke(color, style: StrokeStyle(lineWidth: width, lineCap: .round))
+                .stroke((item?.color ?? TimerModel.Phase.timer.color).color,
+                        style: StrokeStyle(lineWidth: width, lineCap: .round))
                 .rotationEffect(.degrees(-90))
                 .padding(width / 2)
-                .opacity(timer.isPaused ? 0.45 : 0.95)
+                .opacity(item?.paused == true ? 0.45 : 0.95)
                 .animation(.linear(duration: 1), value: progress)
         }
         .frame(width: size, height: size)
@@ -192,14 +194,17 @@ struct ClockInfoView: View {
     private func text(for row: InfoRow, now: Date) -> String {
         let fs = FeatureSettings.shared
         switch row {
-        case .timer:
+        case .pomodoro:
             guard let phase = timer.phase else { return "" }
-            let r = Int(timer.remaining(at: now).rounded(.up))
-            let time = r >= 3600
-                ? String(format: "%d:%02d:%02d", r / 3600, (r % 3600) / 60, r % 60)
-                : String(format: "%d:%02d", r / 60, r % 60)
+            let time = TimerModel.duration(Int(timer.remaining(at: now).rounded(.up)))
             let paused = timer.isPaused ? L("（一時停止）", " (paused)") : ""
             return "\(phase.icon) \(phase.label) \(time)\(paused)"
+
+        case .timer(let id):
+            guard let t = timer.timers.first(where: { $0.id == id }) else { return "" }
+            let time = TimerModel.duration(Int(t.remaining(at: now).rounded(.up)))
+            let paused = t.isPaused ? L("（一時停止）", " (paused)") : ""
+            return "⏱ \(t.name)  \(time)\(paused)"
 
         case .event:
             guard let ev = CalendarService.shared.nextEvent else { return "" }

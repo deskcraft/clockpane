@@ -119,34 +119,70 @@ enum ClockPopupMenu {
         return menu
     }
 
-    /// タイマーの小メニュー（よく使う時間・ポモドーロ・一時停止など）
+    /// タイマーの小メニュー（動いているタイマー・ポモドーロ・新しいタイマー）
     static func timerMenu() -> NSMenu {
         let t = TimerModel.shared
         let m = NSMenu()
+
+        // ポモドーロ
         if let next = t.waitingNextLabel {
             m.addItem(ClosureMenuItem(next) { t.startWaitingNext() })
-            m.addItem(ClosureMenuItem(L("ポモドーロを終える", "End Pomodoro")) { t.stop() })
+            m.addItem(ClosureMenuItem(L("ポモドーロを終える", "End Pomodoro")) { t.stopPomodoro() })
             m.addItem(.separator())
         }
-        if t.isRunning {
+        if let title = t.pomodoroMenuTitle {
+            let sub = NSMenu()
             if t.isPaused {
-                m.addItem(ClosureMenuItem(L("再開", "Resume")) { t.resume() })
+                sub.addItem(ClosureMenuItem(L("再開", "Resume")) { t.resumePomodoro() })
             } else {
-                m.addItem(ClosureMenuItem(L("一時停止", "Pause")) { t.pause() })
+                sub.addItem(ClosureMenuItem(L("一時停止", "Pause")) { t.pausePomodoro() })
             }
-            if t.isPomodoro {
-                m.addItem(ClosureMenuItem(L("次へ進む", "Skip to Next")) { t.skip() })
-            }
-            m.addItem(ClosureMenuItem(L("止める", "Stop")) { t.stop() })
+            sub.addItem(ClosureMenuItem(L("次へ進む", "Skip to Next")) { t.skipPomodoro() })
+            sub.addItem(ClosureMenuItem(L("ポモドーロを終える", "End Pomodoro")) { t.stopPomodoro() })
+            m.addItem(submenu(title, sub))
             m.addItem(.separator())
         }
-        for minutes in TimerPresets.minutes {
-            m.addItem(ClosureMenuItem(TimerPresets.label(minutes)) { t.startTimer(minutes: minutes) })
+
+        // 動いているタイマー（早く終わる順）
+        let running = t.sortedTimers(at: Date())
+        for timer in running {
+            let id = timer.id
+            let sub = NSMenu()
+            if timer.isPaused {
+                sub.addItem(ClosureMenuItem(L("再開", "Resume")) { t.resumeTimer(id) })
+            } else {
+                sub.addItem(ClosureMenuItem(L("一時停止", "Pause")) { t.pauseTimer(id) })
+            }
+            sub.addItem(ClosureMenuItem(L("止める", "Stop")) { t.stopTimer(id) })
+            m.addItem(submenu(t.menuTitle(timer), sub))
+        }
+        if running.count > 1 {
+            m.addItem(ClosureMenuItem(L("すべてのタイマーを止める", "Stop All Timers")) { t.stopAllTimers() })
+        }
+        if !running.isEmpty { m.addItem(.separator()) }
+
+        // 新しいタイマー（動いているものはそのまま、もう1つ増える）
+        let header = NSMenuItem(title: running.isEmpty ? L("タイマーを開始", "Start a Timer")
+                                                       : L("タイマーを追加", "Add a Timer"),
+                                action: nil, keyEquivalent: "")
+        header.isEnabled = false
+        m.addItem(header)
+        if t.canAddTimer {
+            for minutes in TimerPresets.minutes {
+                m.addItem(ClosureMenuItem(TimerPresets.label(minutes)) { t.startTimer(minutes: minutes) })
+            }
+        } else {
+            let full = NSMenuItem(title: L("同時に動かせるのは\(TimerModel.maxTimers)つまでです", "Up to \(TimerModel.maxTimers) timers at once"),
+                                  action: nil, keyEquivalent: "")
+            full.isEnabled = false
+            m.addItem(full)
         }
         m.addItem(.separator())
-        let work = FeatureSettings.shared.pomodoroWork
-        m.addItem(ClosureMenuItem(L("ポモドーロを開始（作業\(work)分）", "Start Pomodoro (\(work)-min focus)")) { t.startPomodoro() })
-        m.addItem(.separator())
+        if !t.isPomodoro && t.waitingNext == nil {
+            let work = FeatureSettings.shared.pomodoroWork
+            m.addItem(ClosureMenuItem(L("ポモドーロを開始（作業\(work)分）", "Start Pomodoro (\(work)-min focus)")) { t.startPomodoro() })
+            m.addItem(.separator())
+        }
         m.addItem(ClosureMenuItem(L("タイマーの設定…", "Timer Settings…")) { AppWindows.shared.showSettings(tab: .timer) })
         return m
     }

@@ -67,7 +67,7 @@ This removes the “downloaded from the internet” mark. Run it, then open the 
 <p align="center"><img src="docs/images/settings-alert-style-en.png" width="600" alt="Alert style settings"></p>
 
 ### Timer, Pomodoro and chime
-- Quick timers (1 min to 1 hour) or any length. Remaining time shows as a ring on the clock and below it
+- Quick timers (1 min to 1 hour) or any length. Run **up to 5 at once**; each one’s remaining time shows below the clock, and the ring on the clock shows the one that ends first
 - Pomodoro (25-min focus, 5-min break, a long break every 4 sessions; all adjustable)
 - Hourly or half-hourly chime, with an option to stay quiet at night
 

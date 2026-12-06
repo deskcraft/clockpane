@@ -541,14 +541,14 @@ struct TimerSettingsView: View {
     var body: some View {
         Form {
             Section {
-                if timer.isRunning { runningRow }
+                if !timer.timers.isEmpty { runningRows }
                 if let next = timer.waitingNextLabel {
                     HStack {
                         Text(L("ポモドーロ：次の区切りを待っています", "Pomodoro: waiting for the next session"))
                             .foregroundStyle(.secondary)
                         Spacer()
                         Button(next) { timer.startWaitingNext() }
-                        Button(L("終える", "End")) { timer.stop() }
+                        Button(L("終える", "End")) { timer.stopPomodoro() }
                     }
                 }
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 5), spacing: 8) {
@@ -557,16 +557,22 @@ struct TimerSettingsView: View {
                             .frame(maxWidth: .infinity)
                     }
                 }
+                .disabled(!timer.canAddTimer)
                 HStack {
                     Stepper(L("\(customMinutes)分", "\(customMinutes) min"), value: $customMinutes, in: 1...240)
                     Spacer()
+                    if !timer.canAddTimer {
+                        Text(L("同時に\(TimerModel.maxTimers)つまで", "Up to \(TimerModel.maxTimers) at once"))
+                            .foregroundStyle(.secondary)
+                    }
                     Button(L("この時間で開始", "Start")) { timer.startTimer(minutes: customMinutes) }
+                        .disabled(!timer.canAddTimer)
                 }
                 PresetPicker(title: L("終わったときの知らせ方", "Alert when done"), selection: $fs.timerPresetID)
             } header: {
                 InfoHeader(L("タイマー", "Timer"),
-                           info: L("動いている間は、アナログ時計の縁に残りの時間が輪で、時計の下に残り時間が出ます。時計の中心のメニューからも開始・一時停止できます。",
-                       "While running, the remaining time appears as a ring on the analog clock and as text below the clock. You can also start or pause it from the clock’s center menu."))
+                           info: L("ボタンを押すたびにタイマーが増え、\(TimerModel.maxTimers)つまで同時に動かせます。時計の下にそれぞれの残り時間が、アナログ時計の縁には一番早く終わるものの残りが輪で出ます。時計の中心のメニューからも開始・一時停止・停止できます。",
+                       "Each button adds another timer; up to \(TimerModel.maxTimers) can run at once. Each timer’s remaining time appears below the clock, and the ring on the analog clock shows the one that ends first. You can also start, pause or stop timers from the clock’s center menu."))
             }
 
             Section {
@@ -576,7 +582,11 @@ struct TimerSettingsView: View {
                 Stepper(L("長い休憩は \(fs.pomodoroLongEvery) 回ごと", "Long break every \(fs.pomodoroLongEvery) sessions"),
                         value: $fs.pomodoroLongEvery, in: 2...8)
                 Toggle(L("自動で次へ進む", "Continue automatically"), isOn: $fs.pomodoroAutoContinue)
-                Button(L("ポモドーロを開始", "Start Pomodoro")) { timer.startPomodoro() }
+                if timer.isPomodoro {
+                    pomodoroRow
+                } else {
+                    Button(L("ポモドーロを開始", "Start Pomodoro")) { timer.startPomodoro() }
+                }
             } header: {
                 InfoHeader(L("ポモドーロ", "Pomodoro"),
                            info: L("作業と休憩を交互にくり返します（初期値は作業25分・休憩5分、4回ごとに15分の長い休憩）。知らせ方はタイマーと同じものを使います。",
@@ -614,21 +624,49 @@ struct TimerSettingsView: View {
         .formStyle(.grouped)
     }
 
-    private var runningRow: some View {
+    /// 動いているタイマー（早く終わる順）
+    private var runningRows: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            VStack(spacing: 6) {
+                ForEach(timer.sortedTimers(at: context.date)) { t in
+                    HStack {
+                        Text("⏱ \(t.name)  \(TimerModel.duration(Int(t.remaining(at: context.date).rounded(.up))))")
+                            .font(.system(size: 16, weight: .medium)).monospacedDigit()
+                        if t.isPaused { Text(L("一時停止中", "Paused")).foregroundStyle(.secondary) }
+                        Spacer()
+                        if t.isPaused {
+                            Button(L("再開", "Resume")) { timer.resumeTimer(t.id) }
+                        } else {
+                            Button(L("一時停止", "Pause")) { timer.pauseTimer(t.id) }
+                        }
+                        Button(L("止める", "Stop")) { timer.stopTimer(t.id) }
+                    }
+                }
+                if timer.timers.count > 1 {
+                    HStack {
+                        Spacer()
+                        Button(L("すべて止める", "Stop All")) { timer.stopAllTimers() }
+                    }
+                }
+            }
+        }
+    }
+
+    /// 動いているポモドーロ
+    private var pomodoroRow: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             HStack {
-                let r = Int(timer.remaining(at: context.date).rounded(.up))
-                Text("\(timer.phase?.icon ?? "") \(timer.phase?.label ?? "")  \(String(format: "%d:%02d", r / 60, r % 60))")
-                    .font(.system(size: 20, weight: .medium)).monospacedDigit()
+                Text("\(timer.phase?.icon ?? "") \(timer.phase?.label ?? "")  \(TimerModel.duration(Int(timer.remaining(at: context.date).rounded(.up))))")
+                    .font(.system(size: 16, weight: .medium)).monospacedDigit()
                 if timer.isPaused { Text(L("一時停止中", "Paused")).foregroundStyle(.secondary) }
                 Spacer()
                 if timer.isPaused {
-                    Button(L("再開", "Resume")) { timer.resume() }
+                    Button(L("再開", "Resume")) { timer.resumePomodoro() }
                 } else {
-                    Button(L("一時停止", "Pause")) { timer.pause() }
+                    Button(L("一時停止", "Pause")) { timer.pausePomodoro() }
                 }
-                if timer.isPomodoro { Button(L("次へ", "Skip")) { timer.skip() } }
-                Button(L("止める", "Stop")) { timer.stop() }
+                Button(L("次へ", "Skip")) { timer.skipPomodoro() }
+                Button(L("終える", "End")) { timer.stopPomodoro() }
             }
         }
     }

@@ -85,8 +85,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                                     link: URL(string: "https://zoom.us/j/0000000000")))
             }
         }
-        if let i = args.firstIndex(of: "--test-timer-minutes"), i + 1 < args.count, let m = Int(args[i + 1]) {
-            TimerModel.shared.startTimer(minutes: m)
+        // 例：--test-timer-minutes 3,10 で 3分と10分のタイマーを同時に始める
+        if let i = args.firstIndex(of: "--test-timer-minutes"), i + 1 < args.count {
+            for m in args[i + 1].split(separator: ",").compactMap({ Int($0) }) {
+                TimerModel.shared.startTimer(minutes: m)
+            }
         }
         clockWindow = ClockWindowController(settings: .shared)
 
@@ -117,6 +120,12 @@ struct ClockpaneApp: App {
         // 確認用：全デザインを1枚の画像に書き出す
         if let i = args.firstIndex(of: "--export-design-sheet"), i + 1 < args.count {
             AppIcon.exportDesignSheet(to: URL(fileURLWithPath: args[i + 1]))
+            exit(0)
+        }
+        // 確認用：--export-clock-preview <path> 1,3,10 で、タイマーを動かした時計を書き出す
+        if let i = args.firstIndex(of: "--export-clock-preview"), i + 2 < args.count {
+            let minutes = args[i + 2].split(separator: ",").compactMap { Int($0) }
+            AppIcon.exportClockPreview(to: URL(fileURLWithPath: args[i + 1]), timerMinutes: minutes)
             exit(0)
         }
     }
@@ -216,24 +225,49 @@ private struct MenuContent: View {
         Menu(L("タイマー", "Timer")) {
             if let next = timer.waitingNextLabel {
                 Button(next) { timer.startWaitingNext() }
-                Button(L("ポモドーロを終える", "End Pomodoro")) { timer.stop() }
+                Button(L("ポモドーロを終える", "End Pomodoro")) { timer.stopPomodoro() }
                 Divider()
             }
-            if timer.isRunning {
-                if timer.isPaused {
-                    Button(L("再開", "Resume")) { timer.resume() }
-                } else {
-                    Button(L("一時停止", "Pause")) { timer.pause() }
+            if let title = timer.pomodoroMenuTitle {
+                Menu(title) {
+                    if timer.isPaused {
+                        Button(L("再開", "Resume")) { timer.resumePomodoro() }
+                    } else {
+                        Button(L("一時停止", "Pause")) { timer.pausePomodoro() }
+                    }
+                    Button(L("次へ進む", "Skip to Next")) { timer.skipPomodoro() }
+                    Button(L("ポモドーロを終える", "End Pomodoro")) { timer.stopPomodoro() }
                 }
-                if timer.isPomodoro { Button(L("次へ進む", "Skip to Next")) { timer.skip() } }
-                Button(L("止める", "Stop")) { timer.stop() }
                 Divider()
             }
-            ForEach(TimerPresets.minutes, id: \.self) { m in
-                Button(TimerPresets.label(m)) { timer.startTimer(minutes: m) }
+            let running = timer.sortedTimers(at: Date())
+            ForEach(running) { t in
+                Menu(timer.menuTitle(t)) {
+                    if t.isPaused {
+                        Button(L("再開", "Resume")) { timer.resumeTimer(t.id) }
+                    } else {
+                        Button(L("一時停止", "Pause")) { timer.pauseTimer(t.id) }
+                    }
+                    Button(L("止める", "Stop")) { timer.stopTimer(t.id) }
+                }
+            }
+            if running.count > 1 {
+                Button(L("すべてのタイマーを止める", "Stop All Timers")) { timer.stopAllTimers() }
+            }
+            if !running.isEmpty { Divider() }
+            Section(running.isEmpty ? L("タイマーを開始", "Start a Timer") : L("タイマーを追加", "Add a Timer")) {
+                if timer.canAddTimer {
+                    ForEach(TimerPresets.minutes, id: \.self) { m in
+                        Button(TimerPresets.label(m)) { timer.startTimer(minutes: m) }
+                    }
+                } else {
+                    Text(L("同時に動かせるのは\(TimerModel.maxTimers)つまでです", "Up to \(TimerModel.maxTimers) timers at once"))
+                }
             }
             Divider()
-            Button(L("ポモドーロを開始（作業\(fs.pomodoroWork)分）", "Start Pomodoro (\(fs.pomodoroWork)-min focus)")) { timer.startPomodoro() }
+            if !timer.isPomodoro && timer.waitingNext == nil {
+                Button(L("ポモドーロを開始（作業\(fs.pomodoroWork)分）", "Start Pomodoro (\(fs.pomodoroWork)-min focus)")) { timer.startPomodoro() }
+            }
             Button(L("タイマーの設定…", "Timer Settings…")) { AppWindows.shared.showSettings(tab: .timer) }
         }
         Menu(L("アラーム", "Alarms")) {

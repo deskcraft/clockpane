@@ -49,7 +49,8 @@ git push origin v1.0.1
 | `--settings-tab clock\|design\|alarms\|timer\|more\|general` | その項目を開いた状態で設定画面を出す |
 | `--test-quiet-alert` | 音なしの知らせ方を一度試す |
 | `--test-meeting-alert` | 音なしで、場所と会議リンク付きの知らせを試す |
-| `--test-timer-minutes N` | N 分のタイマーを始める |
+| `--test-timer-minutes N[,M…]` | N 分（と M 分…）のタイマーを始める |
+| `--export-clock-preview <path> N[,M…]` | タイマーを動かした状態の時計を画像に書き出して終了する（動いている Clockpane とは別に描く） |
 | `--test-preset-editor` | 知らせ方の編集画面を開く |
 | `--export-design-sheet <path>` | 全デザインを並べた画像を書き出して終了する |
 | `--export-iconset <dir>` | アイコンの画像を書き出して終了する（build.sh が使う） |

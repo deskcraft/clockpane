@@ -1,10 +1,44 @@
 import AppKit
 import Combine
 
-// MARK: - タイマー・ポモドーロ
+// MARK: - タイマー（いくつでも同時に）・ポモドーロ
+
+/// 1つのタイマー（一時停止もできる）
+struct Countdown: Identifiable, Equatable {
+    let id = UUID()
+    let minutes: Int
+    let total: TimeInterval
+    var endDate: Date?
+    var pausedRemaining: TimeInterval?
+
+    init(minutes: Int, now: Date = Date()) {
+        self.minutes = minutes
+        total = TimeInterval(minutes * 60)
+        endDate = now.addingTimeInterval(total)
+    }
+
+    var isPaused: Bool { pausedRemaining != nil }
+
+    func remaining(at now: Date) -> TimeInterval {
+        if let p = pausedRemaining { return p }
+        guard let e = endDate else { return 0 }
+        return max(0, e.timeIntervalSince(now))
+    }
+
+    func progress(at now: Date) -> Double { total > 0 ? remaining(at: now) / total : 0 }
+
+    /// 例：「5分タイマー」
+    var name: String {
+        minutes % 60 == 0 && minutes >= 60
+            ? L("\(minutes / 60)時間タイマー", "\(minutes / 60)-hour timer")
+            : L("\(minutes)分タイマー", "\(minutes)-min timer")
+    }
+}
 
 final class TimerModel: ObservableObject {
     static let shared = TimerModel()
+    /// 同時に動かせるタイマーの数（時計の下の欄が長くなりすぎないように）
+    static let maxTimers = 5
 
     enum Phase: String {
         case timer, work, shortBreak, longBreak
@@ -32,6 +66,60 @@ final class TimerModel: ObservableObject {
         }
     }
 
+    // MARK: タイマー
+
+    /// 動いているタイマー（始めた順）
+    @Published private(set) var timers: [Countdown] = []
+
+    var canAddTimer: Bool { timers.count < Self.maxTimers }
+
+    /// 早く終わる順（一時停止中のものは後ろ）
+    func sortedTimers(at now: Date) -> [Countdown] {
+        timers.sorted { a, b in
+            if a.isPaused != b.isPaused { return !a.isPaused }
+            return a.remaining(at: now) < b.remaining(at: now)
+        }
+    }
+
+    func startTimer(minutes: Int) {
+        guard minutes > 0, canAddTimer else { return }
+        FeatureSettings.shared.lastTimerMinutes = minutes
+        timers.append(Countdown(minutes: minutes))
+    }
+
+    func pauseTimer(_ id: UUID) {
+        guard let i = timers.firstIndex(where: { $0.id == id }),
+              let e = timers[i].endDate, timers[i].pausedRemaining == nil else { return }
+        timers[i].pausedRemaining = max(0, e.timeIntervalSinceNow)
+        timers[i].endDate = nil
+    }
+
+    func resumeTimer(_ id: UUID) {
+        guard let i = timers.firstIndex(where: { $0.id == id }), let p = timers[i].pausedRemaining else { return }
+        timers[i].endDate = Date().addingTimeInterval(p)
+        timers[i].pausedRemaining = nil
+    }
+
+    func stopTimer(_ id: UUID) {
+        timers.removeAll { $0.id == id }
+    }
+
+    func stopAllTimers() {
+        timers.removeAll()
+    }
+
+    /// メニューに出す名前。例：「⏱ 5分タイマー（14:32に終了）」
+    func menuTitle(_ t: Countdown) -> String {
+        if t.isPaused {
+            let r = Int(t.remaining(at: Date()).rounded(.up))
+            return L("⏱ \(t.name)（一時停止中・残り\(Self.duration(r))）", "⏱ \(t.name) (paused, \(Self.duration(r)) left)")
+        }
+        guard let e = t.endDate else { return "⏱ \(t.name)" }
+        return L("⏱ \(t.name)（\(Self.clockText(e))に終了）", "⏱ \(t.name) (ends at \(Self.clockText(e)))")
+    }
+
+    // MARK: ポモドーロ（1つだけ）
+
     @Published private(set) var phase: Phase?
     @Published private(set) var endDate: Date?
     @Published private(set) var pausedRemaining: TimeInterval?
@@ -52,9 +140,10 @@ final class TimerModel: ObservableObject {
         begin(w.phase, seconds: TimeInterval(w.minutes * 60))
     }
 
-    var isRunning: Bool { phase != nil }
+    var isPomodoro: Bool { phase != nil }
     var isPaused: Bool { pausedRemaining != nil }
-    var isPomodoro: Bool { phase != nil && phase != .timer }
+    /// タイマーかポモドーロのどれかが動いているか
+    var hasRunning: Bool { isPomodoro || !timers.isEmpty }
 
     func remaining(at now: Date) -> TimeInterval {
         if let p = pausedRemaining { return p }
@@ -66,9 +155,15 @@ final class TimerModel: ObservableObject {
         total > 0 ? remaining(at: now) / total : 0
     }
 
-    func startTimer(minutes: Int) {
-        FeatureSettings.shared.lastTimerMinutes = minutes
-        begin(.timer, seconds: TimeInterval(minutes * 60))
+    /// メニューに出すポモドーロの様子。例：「🍅 作業（14:32まで）」
+    var pomodoroMenuTitle: String? {
+        guard let p = phase else { return nil }
+        if isPaused {
+            let r = Int(remaining(at: Date()).rounded(.up))
+            return L("\(p.icon) \(p.label)（一時停止中・残り\(Self.duration(r))）", "\(p.icon) \(p.label) (paused, \(Self.duration(r)) left)")
+        }
+        guard let e = endDate else { return "\(p.icon) \(p.label)" }
+        return L("\(p.icon) \(p.label)（\(Self.clockText(e))まで）", "\(p.icon) \(p.label) (until \(Self.clockText(e)))")
     }
 
     func startPomodoro() {
@@ -84,19 +179,19 @@ final class TimerModel: ObservableObject {
         pausedRemaining = nil
     }
 
-    func pause() {
+    func pausePomodoro() {
         guard let e = endDate, pausedRemaining == nil else { return }
         pausedRemaining = max(0, e.timeIntervalSinceNow)
         endDate = nil
     }
 
-    func resume() {
+    func resumePomodoro() {
         guard let p = pausedRemaining else { return }
         endDate = Date().addingTimeInterval(p)
         pausedRemaining = nil
     }
 
-    func stop() {
+    func stopPomodoro() {
         phase = nil
         endDate = nil
         pausedRemaining = nil
@@ -105,27 +200,44 @@ final class TimerModel: ObservableObject {
     }
 
     /// ポモドーロで、今の区切りを飛ばして次へ進む
-    func skip() {
-        guard let p = phase, p != .timer else { return }
+    func skipPomodoro() {
+        guard let p = phase else { return }
         advance(from: p, notify: false)
     }
 
-    func tick(_ now: Date) {
-        guard let p = phase, let e = endDate, now >= e else { return }
-        finish(p)
+    // MARK: 時計の縁の輪
+
+    /// 輪に出すもの：一番早く終わるもの（止まっていないものを優先）
+    func ringItem(at now: Date) -> (progress: Double, color: RGBA, paused: Bool)? {
+        var items: [(remaining: TimeInterval, progress: Double, color: RGBA, paused: Bool)] = []
+        if let p = phase {
+            items.append((remaining(at: now), progress(at: now), p.color, isPaused))
+        }
+        for t in timers {
+            items.append((t.remaining(at: now), t.progress(at: now), Phase.timer.color, t.isPaused))
+        }
+        let best = items.min { a, b in
+            if a.paused != b.paused { return !a.paused }
+            return a.remaining < b.remaining
+        }
+        return best.map { ($0.progress, $0.color, $0.paused) }
     }
 
-    private func finish(_ p: Phase) {
-        let fs = FeatureSettings.shared
-        let style = fs.preset(fs.timerPresetID).style
-        switch p {
-        case .timer:
-            let minutes = Int((total / 60).rounded())
-            stop()
-            AlertCenter.shared.fire(ActiveAlert(title: L("タイマー終了", "Timer Done"),
-                                                detail: L("\(minutes)分", "\(minutes) min"),
-                                                style: style, snoozeMinutes: nil))
-        default:
+    // MARK: 毎秒の確認
+
+    func tick(_ now: Date) {
+        let done = timers.filter { t in t.endDate.map { now >= $0 } ?? false }
+        if !done.isEmpty {
+            timers.removeAll { t in done.contains { $0.id == t.id } }
+            let fs = FeatureSettings.shared
+            let style = fs.preset(fs.timerPresetID).style
+            for t in done {
+                AlertCenter.shared.fire(ActiveAlert(title: L("タイマー終了", "Timer Done"),
+                                                    detail: t.name,
+                                                    style: style, snoozeMinutes: nil))
+            }
+        }
+        if let p = phase, let e = endDate, now >= e {
             advance(from: p, notify: true)
         }
     }
@@ -158,16 +270,43 @@ final class TimerModel: ObservableObject {
             begin(next, seconds: TimeInterval(minutes * 60))
         } else {
             // 自動で進まないときは止めて、「次を開始」を押すまで待つ（回数は覚えておく）
-            stop()
+            stopPomodoro()
             waitingNext = (next, minutes)
         }
+    }
+
+    // MARK: 表示の書式
+
+    /// 残り時間。例：「4:05」「1:02:03」
+    static func duration(_ seconds: Int) -> String {
+        let r = max(0, seconds)
+        return r >= 3600
+            ? String(format: "%d:%02d:%02d", r / 3600, (r % 3600) / 60, r % 60)
+            : String(format: "%d:%02d", r / 60, r % 60)
+    }
+
+    private static var clockFormatter: (key: String, formatter: DateFormatter)?
+
+    /// 終わる時刻。12/24時間表示の設定に合わせる
+    static func clockText(_ date: Date) -> String {
+        let s = ClockSettings.shared
+        let format = s.use24Hour ? "H:mm" : "h:mm a"
+        let key = "\(s.locale.identifier)|\(format)|\(TimeZone.current.identifier)"
+        if clockFormatter?.key != key {
+            let f = DateFormatter()
+            f.locale = s.locale
+            f.dateFormat = format
+            clockFormatter = (key, f)
+        }
+        return clockFormatter!.formatter.string(from: date)
     }
 }
 
 // MARK: - 時計の下に出す情報
 
 enum InfoRow: Hashable {
-    case timer
+    case pomodoro
+    case timer(UUID)
     case event
     /// 予定の場所と会議のリンク（どちらかがあるときだけ）
     case eventDetail
@@ -181,8 +320,10 @@ final class InfoModel: ObservableObject {
 
     func refresh(_ now: Date) {
         let fs = FeatureSettings.shared
+        let tm = TimerModel.shared
         var r: [InfoRow] = []
-        if TimerModel.shared.isRunning { r.append(.timer) }
+        if tm.isPomodoro { r.append(.pomodoro) }
+        r += tm.sortedTimers(at: now).map { .timer($0.id) }
         if fs.calendarEnabled, let ev = CalendarService.shared.nextEvent,
            ev.start.timeIntervalSince(now) <= TimeInterval(fs.calendarShowWithinHours * 3600) {
             r.append(.event)
@@ -211,6 +352,12 @@ final class Scheduler {
         FeatureSettings.shared.$alarms
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.rearm() }
+            .store(in: &cancellables)
+
+        // タイマーを始めたり止めたりしたら、時計の下の欄をすぐ作り直す
+        TimerModel.shared.objectWillChange
+            .receive(on: RunLoop.main)
+            .sink { _ in InfoModel.shared.refresh(Date()) }
             .store(in: &cancellables)
 
         let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }

@@ -73,8 +73,8 @@ struct HelpView: View {
         Topic(title: L("タイマー・ポモドーロ・時報", "Timer, Pomodoro and Chime"), symbol: "timer", lines: [
             L("時計の中心のメニュー →「タイマー」、メニューバーのメニュー、または設定画面の「タイマー・時報」で開始します。",
               "Start a timer from the clock’s center menu → Timer, the menu bar menu, or Settings → Timer & Chime."),
-            L("動いている間は、アナログ時計の縁に残りの時間が輪で、時計の下に残り時間が出ます。",
-              "While running, the remaining time appears as a ring on the analog clock and as text below the clock."),
+            L("タイマーは\(TimerModel.maxTimers)つまで同時に動かせます。時計の下にそれぞれの残り時間が、アナログ時計の縁には一番早く終わるものの残りが輪で出ます。ポモドーロはタイマーとは別に動きます。",
+              "Up to \(TimerModel.maxTimers) timers can run at once. Each one’s remaining time appears below the clock, and the ring on the analog clock shows the one that ends first. Pomodoro runs separately from timers."),
             L("ポモドーロは作業と休憩を交互にくり返します。時報は毎正時か30分ごとに小さく鳴らし、夜は鳴らさない設定もできます。",
               "Pomodoro alternates focus and break sessions. The chime sounds every hour or half hour, with an option to stay quiet at night."),
         ]),

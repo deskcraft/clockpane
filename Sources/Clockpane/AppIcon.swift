@@ -65,6 +65,30 @@ enum AppIcon {
         }
     }
 
+    /// 確認用：タイマーをいくつか動かした状態の時計を画像に書き出す
+    /// （動いている Clockpane とは別に、画面に出さずに描く）
+    @MainActor
+    static func exportClockPreview(to url: URL, timerMinutes: [Int]) {
+        let fs = FeatureSettings.shared
+        let savedLast = fs.lastTimerMinutes
+        let tm = TimerModel.shared
+        for m in timerMinutes { tm.startTimer(minutes: m) }
+        fs.lastTimerMinutes = savedLast
+        // 2つ目は一時停止の表示を確かめるために止めておく
+        if tm.timers.count >= 2 { tm.pauseTimer(tm.timers[1].id) }
+        InfoModel.shared.refresh(Date())
+        let view = ClockRootView(settings: .shared, display: .shared, info: .shared, alerts: .shared,
+                                 timer: tm, hover: DragHandleHover(), padding: 16)
+            .frame(width: 420, height: 640)
+            .background(Color(red: 0.30, green: 0.34, blue: 0.45))
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = 2
+        if let cg = renderer.cgImage,
+           let data = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]) {
+            try? data.write(to: url)
+        }
+    }
+
     /// iconutil 用の .iconset フォルダを書き出す
     @MainActor
     static func exportIconset(to dir: URL) {
